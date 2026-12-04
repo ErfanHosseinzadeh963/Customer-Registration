@@ -3,17 +3,14 @@ name = "customer-registration"
 version = "0.1.0"
 description = ""
 authors = [
-    {name = "Erfan Hosseinzadeh",email = "erfan2864z.mxl@gmail.com"}
+    {name = "Erfan Hosseinzadeh", email = "erfan2864z.mxl@gmail.com"}
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.16"
 dependencies = [
     "pandas (>=3.1.2,<4.0.0)",
     "openpyxl (>=3.1.5,<4.0.0)",
-    "customtkinter (>=6.0.0,<7.0.0)",
-    "arabic-reshaper (>=3.1.0,<4.0.0)",
-    "python-bidi (>=0.6.12,<0.7.0)"
+    "pyside6 (>=6.8.0,<7.0.0)"
 ]
-
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

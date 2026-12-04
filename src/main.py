@@ -1,316 +1,444 @@
-import customtkinter as ctk
-from tkinter import ttk, messagebox
+import sys
+import sqlite3
 from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QLabel, QLineEdit,
+    QPushButton, QVBoxLayout, QHBoxLayout, QFormLayout,
+    QTableWidget, QTableWidgetItem, QMessageBox,
+    QFileDialog, QHeaderView
+)
+
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
-import arabic_reshaper
-from bidi.algorithm import get_display
 
 
-def fa(text):
-    return get_display(arabic_reshaper.reshape(str(text)))
+BASE_DIR = Path(__file__).resolve().parent.parent
+OUTPUT_DIR = BASE_DIR / "output"
+OUTPUT_DIR.mkdir(exist_ok=True)
+
+DB_PATH = OUTPUT_DIR / "customers.db"
 
 
-class CustomerApp(ctk.CTk):
+class CustomerApp(QMainWindow):
 
     def __init__(self):
         super().__init__()
 
-        self.title(fa("مدیریت اطلاعات مشتریان"))
-        self.geometry("950x650")
-        self.customers = []
-        self.selected_index = None
+        self.setWindowTitle("سیستم ثبت اطلاعات مشتریان")
+        self.resize(1000, 650)
 
-        ctk.set_appearance_mode("light")
-        ctk.set_default_color_theme("blue")
+        self.selected_id = None
 
-        self.create_ui()
+        self.init_database()
+        self.init_ui()
+        self.load_customers()
 
-    def create_ui(self):
-        title = ctk.CTkLabel(
-            self,
-            text=fa("سیستم مدیریت اطلاعات مشتریان"),
-            font=("Tahoma", 22, "bold")
+    def init_database(self):
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS customers (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    phone TEXT,
+                    email TEXT,
+                    address TEXT
+                )
+            """)
+
+    def init_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(25, 20, 25, 20)
+        main_layout.setSpacing(15)
+
+        title = QLabel("مدیریت اطلاعات مشتریان")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setStyleSheet("""
+            font-size: 24px;
+            font-weight: bold;
+            color: #2563eb;
+            padding: 10px;
+        """)
+
+        main_layout.addWidget(title)
+
+        # فرم ورود اطلاعات
+        form = QFormLayout()
+        form.setSpacing(12)
+
+        self.name_input = self.create_input("نام و نام خانوادگی")
+        self.phone_input = self.create_input("شماره تماس")
+        self.email_input = self.create_input("ایمیل")
+        self.address_input = self.create_input("آدرس")
+
+        form.addRow("نام مشتری:", self.name_input)
+        form.addRow("شماره تماس:", self.phone_input)
+        form.addRow("ایمیل:", self.email_input)
+        form.addRow("آدرس:", self.address_input)
+
+        main_layout.addLayout(form)
+
+        # دکمه‌ها
+        buttons = QHBoxLayout()
+
+        self.add_button = self.create_button("ثبت مشتری", "#16a34a")
+        self.edit_button = self.create_button("ویرایش", "#2563eb")
+        self.delete_button = self.create_button("حذف", "#dc2626")
+        self.clear_button = self.create_button("پاک کردن فرم", "#64748b")
+        self.export_button = self.create_button("خروجی اکسل", "#0f766e")
+
+        self.add_button.clicked.connect(self.add_customer)
+        self.edit_button.clicked.connect(self.edit_customer)
+        self.delete_button.clicked.connect(self.delete_customer)
+        self.clear_button.clicked.connect(self.clear_form)
+        self.export_button.clicked.connect(self.export_excel)
+
+        buttons.addWidget(self.add_button)
+        buttons.addWidget(self.edit_button)
+        buttons.addWidget(self.delete_button)
+        buttons.addWidget(self.clear_button)
+        buttons.addWidget(self.export_button)
+
+        main_layout.addLayout(buttons)
+
+        # جست‌وجو
+        self.search_input = self.create_input("جست‌وجو بر اساس نام یا شماره تماس")
+        self.search_input.textChanged.connect(self.search_customers)
+
+        main_layout.addWidget(self.search_input)
+
+        # جدول
+        self.table = QTableWidget()
+        self.table.setColumnCount(5)
+        self.table.setHorizontalHeaderLabels([
+            "شناسه", "نام مشتری", "شماره تماس", "ایمیل", "آدرس"
+        ])
+
+        self.table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
         )
-        title.pack(pady=20)
 
-        form = ctk.CTkFrame(self)
-        form.pack(fill="x", padx=25, pady=10)
-
-        self.name_entry = self.create_field(
-            form, "نام و نام خانوادگی"
+        self.table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
         )
 
-        self.phone_entry = self.create_field(
-            form, "شماره تماس"
+        self.table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
         )
 
-        self.address_entry = self.create_field(
-            form, "آدرس"
+        self.table.cellClicked.connect(self.select_customer)
+
+        main_layout.addWidget(self.table)
+
+        central.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+        self.setStyleSheet("""
+            QMainWindow {
+                background-color: #f8fafc;
+            }
+
+            QLabel {
+                color: #1e293b;
+                font-size: 14px;
+            }
+
+            QLineEdit {
+                background-color: white;
+                border: 1px solid #cbd5e1;
+                border-radius: 7px;
+                padding: 9px;
+                font-size: 14px;
+                min-height: 22px;
+            }
+
+            QLineEdit:focus {
+                border: 2px solid #3b82f6;
+            }
+
+            QTableWidget {
+                background-color: white;
+                border: 1px solid #cbd5e1;
+                border-radius: 7px;
+                gridline-color: #e2e8f0;
+                font-size: 13px;
+            }
+
+            QHeaderView::section {
+                background-color: #e2e8f0;
+                padding: 9px;
+                border: none;
+                font-weight: bold;
+            }
+            QTableWidget {
+                background-color: #ffffff;
+                color: #000000;
+                alternate-background-color: #f1f5f9;
+                gridline-color: #cbd5e1;
+                font-size: 13px;
+            }
+
+            QTableWidget::item {
+                color: #000000;
+                background-color: #ffffff;
+                padding: 6px;
+            }
+
+            QTableWidget::item:selected {
+                background-color: #bfdbfe;
+                color: #000000;
+            }
+
+            QHeaderView::section {
+                background-color: #e2e8f0;
+                color: #000000;
+                padding: 9px;
+                border: none;
+                font-weight: bold;
+            }
+        """)
+
+    def create_input(self, placeholder):
+        field = QLineEdit()
+        field.setPlaceholderText(placeholder)
+        field.setAlignment(Qt.AlignmentFlag.AlignRight)
+        field.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+        field.setStyleSheet("""
+            QLineEdit {
+                background-color: #ffffff;
+                color: #000000;
+                selection-background-color: #2563eb;
+                selection-color: #ffffff;
+                border: 1px solid #94a3b8;
+                border-radius: 7px;
+                padding: 9px;
+                font-family: Noto Sans Arabic;
+                font-size: 14px;
+            }
+        """)
+
+        return field
+
+    def create_button(self, text, color):
+        button = QPushButton(text)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setMinimumHeight(40)
+
+        button.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {color};
+                color: white;
+                border: none;
+                border-radius: 7px;
+                padding: 8px 14px;
+                font-size: 13px;
+                font-weight: bold;
+            }}
+
+            QPushButton:hover {{
+                background-color: {color};
+                opacity: 0.8;
+            }}
+        """)
+
+        return button
+
+    def get_form_data(self):
+        return (
+            self.name_input.text().strip(),
+            self.phone_input.text().strip(),
+            self.email_input.text().strip(),
+            self.address_input.text().strip()
         )
-
-        buttons = ctk.CTkFrame(self, fg_color="transparent")
-        buttons.pack(pady=15)
-
-        self.make_button(buttons, "افزودن", self.add_customer, "#2196A3")
-        self.make_button(buttons, "ویرایش", self.edit_customer, "#E69520")
-        self.make_button(buttons, "حذف", self.delete_customer, "#D94343")
-        self.make_button(buttons, "خروجی اکسل", self.export_excel, "#218C52")
-
-        style = ttk.Style()
-        style.configure(
-            "Treeview",
-            font=("Tahoma", 11),
-            rowheight=35
-        )
-        style.configure(
-            "Treeview.Heading",
-            font=("Tahoma", 11, "bold")
-        )
-
-        table_frame = ctk.CTkFrame(self)
-        table_frame.pack(fill="both", expand=True, padx=25, pady=15)
-
-        self.table = ttk.Treeview(
-            table_frame,
-            columns=("name", "phone", "address"),
-            show="headings"
-        )
-
-        self.table.heading("name", text=fa("نام مشتری"))
-        self.table.heading("phone", text=fa("شماره تماس"))
-        self.table.heading("address", text=fa("آدرس"))
-
-        self.table.column("name", width=220, anchor="center")
-        self.table.column("phone", width=180, anchor="center")
-        self.table.column("address", width=400, anchor="center")
-
-        self.table.pack(fill="both", expand=True, padx=10, pady=10)
-        self.table.bind("<<TreeviewSelect>>", self.select_customer)
-
-        self.counter = ctk.CTkLabel(
-            self,
-            text=fa("تعداد مشتریان: ۰"),
-            font=("Tahoma", 13)
-        )
-        self.counter.pack(pady=10)
-
-    def create_field(self, parent, label):
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.pack(fill="x", padx=15, pady=7)
-
-        title = ctk.CTkLabel(
-            frame,
-            text=fa(label),
-            width=160,
-            font=("Tahoma", 12)
-        )
-        title.pack(side="right", padx=10)
-
-        entry = ctk.CTkEntry(
-            frame,
-            height=38,
-            justify="right",
-            font=("Tahoma", 12)
-        )
-        entry.pack(side="right", fill="x", expand=True)
-
-        return entry
-
-    def make_button(self, parent, text, command, color):
-        button = ctk.CTkButton(
-            parent,
-            text=fa(text),
-            command=command,
-            fg_color=color,
-            font=("Tahoma", 12, "bold"),
-            width=130,
-            height=38
-        )
-        button.pack(side="right", padx=7)
-
-    def get_data(self):
-        name = self.name_entry.get().strip()
-        phone = self.phone_entry.get().strip()
-        address = self.address_entry.get().strip()
-
-        if not name or not phone or not address:
-            messagebox.showwarning(
-                fa("خطا"),
-                fa("لطفاً تمام فیلدها را پر کنید.")
-            )
-            return None
-
-        return {
-            "name": name,
-            "phone": phone,
-            "address": address
-        }
 
     def add_customer(self):
-        data = self.get_data()
-        if not data:
-            return
+        name, phone, email, address = self.get_form_data()
 
-        if any(c["phone"] == data["phone"] for c in self.customers):
-            messagebox.showwarning(
-                fa("خطا"),
-                fa("این شماره قبلاً ثبت شده است.")
+        if not name:
+            QMessageBox.warning(
+                self, "خطا", "لطفاً نام مشتری را وارد کنید."
             )
             return
 
-        self.customers.append(data)
-        self.refresh_table()
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute("""
+                INSERT INTO customers (name, phone, email, address)
+                VALUES (?, ?, ?, ?)
+            """, (name, phone, email, address))
+
+        self.load_customers()
         self.clear_form()
+
+        QMessageBox.information(
+            self, "موفق", "مشتری با موفقیت ثبت شد."
+        )
+
+    def load_customers(self, keyword=""):
+        with sqlite3.connect(DB_PATH) as conn:
+            rows = conn.execute("""
+                SELECT id, name, phone, email, address
+                FROM customers
+                WHERE name LIKE ? OR phone LIKE ?
+                ORDER BY id DESC
+            """, (f"%{keyword}%", f"%{keyword}%")).fetchall()
+
+        self.table.setRowCount(0)
+
+        for row_data in rows:
+            row_index = self.table.rowCount()
+            self.table.insertRow(row_index)
+
+            for column, value in enumerate(row_data):
+                item = QTableWidgetItem(str(value or ""))
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter
+                )
+                self.table.setItem(row_index, column, item)
+
+    def search_customers(self):
+        self.load_customers(self.search_input.text().strip())
+
+    def select_customer(self, row, column):
+        self.selected_id = int(
+            self.table.item(row, 0).text()
+        )
+
+        self.name_input.setText(self.table.item(row, 1).text())
+        self.phone_input.setText(self.table.item(row, 2).text())
+        self.email_input.setText(self.table.item(row, 3).text())
+        self.address_input.setText(self.table.item(row, 4).text())
 
     def edit_customer(self):
-        if self.selected_index is None:
-            messagebox.showwarning(
-                fa("خطا"),
-                fa("ابتدا یک مشتری انتخاب کنید.")
+        if self.selected_id is None:
+            QMessageBox.warning(
+                self, "خطا", "ابتدا یک مشتری را انتخاب کنید."
             )
             return
 
-        data = self.get_data()
-        if not data:
+        name, phone, email, address = self.get_form_data()
+
+        if not name:
+            QMessageBox.warning(
+                self, "خطا", "نام مشتری نمی‌تواند خالی باشد."
+            )
             return
 
-        for i, customer in enumerate(self.customers):
-            if i != self.selected_index and customer["phone"] == data["phone"]:
-                messagebox.showwarning(
-                    fa("خطا"),
-                    fa("این شماره برای مشتری دیگری ثبت شده است.")
-                )
-                return
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute("""
+                UPDATE customers
+                SET name=?, phone=?, email=?, address=?
+                WHERE id=?
+            """, (name, phone, email, address, self.selected_id))
 
-        self.customers[self.selected_index] = data
-        self.refresh_table()
+        self.load_customers()
         self.clear_form()
 
+        QMessageBox.information(
+            self, "موفق", "اطلاعات مشتری ویرایش شد."
+        )
+
     def delete_customer(self):
-        if self.selected_index is None:
-            messagebox.showwarning(
-                fa("خطا"),
-                fa("ابتدا یک مشتری انتخاب کنید.")
+        if self.selected_id is None:
+            QMessageBox.warning(
+                self, "خطا", "ابتدا یک مشتری را انتخاب کنید."
             )
             return
 
-        answer = messagebox.askyesno(
-            fa("تأیید حذف"),
-            fa("آیا از حذف این مشتری مطمئن هستید؟")
+        answer = QMessageBox.question(
+            self,
+            "تأیید حذف",
+            "آیا از حذف این مشتری مطمئن هستید؟"
         )
 
-        if answer:
-            del self.customers[self.selected_index]
-            self.refresh_table()
+        if answer == QMessageBox.StandardButton.Yes:
+            with sqlite3.connect(DB_PATH) as conn:
+                conn.execute(
+                    "DELETE FROM customers WHERE id=?",
+                    (self.selected_id,)
+                )
+
+            self.load_customers()
             self.clear_form()
 
-    def select_customer(self, event=None):
-        selection = self.table.selection()
-
-        if not selection:
-            self.selected_index = None
-            return
-
-        index = int(selection[0])
-        self.selected_index = index
-
-        customer = self.customers[index]
-
-        self.name_entry.delete(0, "end")
-        self.name_entry.insert(0, customer["name"])
-
-        self.phone_entry.delete(0, "end")
-        self.phone_entry.insert(0, customer["phone"])
-
-        self.address_entry.delete(0, "end")
-        self.address_entry.insert(0, customer["address"])
-
-    def refresh_table(self):
-        for item in self.table.get_children():
-            self.table.delete(item)
-
-        for index, customer in enumerate(self.customers):
-            self.table.insert(
-                "",
-                "end",
-                iid=str(index),
-                values=(
-                    fa(customer["name"]),
-                    fa(customer["phone"]),
-                    fa(customer["address"])
-                )
-            )
-
-        self.counter.configure(
-            text=fa(f"تعداد مشتریان: {len(self.customers)}")
-        )
-
-        self.selected_index = None
-
     def clear_form(self):
-        self.name_entry.delete(0, "end")
-        self.phone_entry.delete(0, "end")
-        self.address_entry.delete(0, "end")
-
-        self.table.selection_remove(self.table.selection())
-        self.selected_index = None
+        self.name_input.clear()
+        self.phone_input.clear()
+        self.email_input.clear()
+        self.address_input.clear()
+        self.selected_id = None
+        self.table.clearSelection()
 
     def export_excel(self):
-        if not self.customers:
-            messagebox.showwarning(
-                fa("خطا"),
-                fa("هنوز مشتری ثبت نشده است.")
+        with sqlite3.connect(DB_PATH) as conn:
+            rows = conn.execute("""
+                SELECT id, name, phone, email, address
+                FROM customers
+                ORDER BY id
+            """).fetchall()
+
+        if not rows:
+            QMessageBox.warning(
+                self, "خطا", "هیچ اطلاعاتی برای خروجی گرفتن وجود ندارد."
             )
             return
 
-        output = Path(__file__).resolve().parent.parent / "output"
-        output.mkdir(exist_ok=True)
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "ذخیره فایل اکسل",
+            str(OUTPUT_DIR / "customers.xlsx"),
+            "Excel Files (*.xlsx)"
+        )
 
-        file_path = output / "customers.xlsx"
+        if not file_path:
+            return
 
         workbook = Workbook()
         sheet = workbook.active
-        sheet.title = "Customers"
+        sheet.title = "مشتریان"
         sheet.sheet_view.rightToLeft = True
 
-        headers = ["نام و نام خانوادگی", "شماره تماس", "آدرس"]
+        headers = [
+            "شناسه", "نام مشتری", "شماره تماس", "ایمیل", "آدرس"
+        ]
+
         sheet.append(headers)
 
-        for customer in self.customers:
-            sheet.append([
-                customer["name"],
-                customer["phone"],
-                customer["address"]
-            ])
-
         for cell in sheet[1]:
-            cell.font = Font(bold=True, color="FFFFFF", name="Tahoma")
+            cell.font = Font(bold=True, color="FFFFFF")
             cell.fill = PatternFill(
-                fill_type="solid",
-                fgColor="2176AE"
+                start_color="2563EB",
+                end_color="2563EB",
+                fill_type="solid"
             )
             cell.alignment = Alignment(horizontal="center")
 
-        for row in sheet.iter_rows(min_row=2):
-            for cell in row:
-                cell.font = Font(name="Tahoma", size=11)
-                cell.alignment = Alignment(horizontal="right")
+        for row in rows:
+            sheet.append(row)
 
-            row[1].number_format = "@"
-
-        sheet.column_dimensions["A"].width = 30
-        sheet.column_dimensions["B"].width = 20
-        sheet.column_dimensions["C"].width = 50
+        for column in sheet.columns:
+            max_length = max(
+                len(str(cell.value or "")) for cell in column
+            )
+            sheet.column_dimensions[
+                column[0].column_letter
+            ].width = min(max_length + 5, 40)
 
         workbook.save(file_path)
 
-        messagebox.showinfo(
-            fa("موفق"),
-            fa(f"فایل اکسل ذخیره شد:\n{file_path}")
+        QMessageBox.information(
+            self, "موفق", "فایل اکسل با موفقیت ذخیره شد."
         )
 
 
 if __name__ == "__main__":
-    app = CustomerApp()
-    app.mainloop()
+    app = QApplication(sys.argv)
+    app.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+    window = CustomerApp()
+    window.show()
+
+    sys.exit(app.exec())

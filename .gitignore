@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+
+# Local database and customer data
+output/*.db
+output/*.sqlite
+output/*.sqlite3
+output/*.xlsx
+
+# Operating system
+.DS_Store
+Thumbs.db
